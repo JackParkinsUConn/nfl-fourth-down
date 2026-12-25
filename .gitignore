@@ -1,0 +1,7 @@
+.quarto/
+*_files/
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+presentation/cache/

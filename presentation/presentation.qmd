@@ -1,0 +1,789 @@
+---
+title: "Still Too Conservative?"
+subtitle: "The NFL's Fourth Down Decision Gap, 2014 to 2026"
+author: "Jack Parkins"
+date: 2026-12-07
+date-format: "MMMM D, YYYY"
+format:
+  revealjs:
+    width: 1280
+    height: 720
+    slide-number: true
+    preview-links: auto
+    theme: default
+    monofont: "Courier New, Courier, monospace"
+    code-line-numbers: false
+    fig-format: svg
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+bibliography: ../references.bib
+csl: ../apa.csl
+---
+
+```{python}
+#| include: false
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from IPython.display import Markdown
+
+D = Path("data")
+gap = pd.read_csv(D / "season_gap.csv")
+choices = pd.read_csv(D / "choices_by_season.csv")
+where = pd.read_csv(D / "where_gap.csv")
+odds = pd.read_csv(D / "logit_or.csv").set_index("term")
+teams = pd.read_csv(D / "teams_2025.csv")
+grid = pd.read_csv(D / "neutral_grid.csv")
+cal = pd.read_csv(D / "wp_calibration.csv")
+wph = pd.read_csv(D / "wp_holdout.csv")
+ccv = pd.read_csv(D / "conv_cv.csv").set_index("model")
+cdist = pd.read_csv(D / "conv_by_dist.csv")
+counts = pd.read_csv(D / "counts.csv").iloc[0]
+costly = pd.read_csv(D / "costly_2025.csv")
+hook = costly.iloc[0]
+
+g2 = gap[gap.th == 0.02].set_index("season")
+wsh = where.set_index(["var", "level"]).share
+GO, KICK, GRAY = "#1f5fa8", "#c4602b", "#8a8a8a"
+plt.rcParams.update({"font.size": 18, "axes.spines.top": False,
+                     "axes.spines.right": False})
+pct = lambda x: f"{100 * x:.0f}%"
+```
+
+## About me
+
+:::: {.columns}
+::: {.column width="58%"}
+- **Jack Parkins**, junior at UConn
+- Statistical Data Science, Financial Analysis
+  concentration
+- From Chicago (Hinsdale, IL)
+- Incoming JPMorgan Chase analyst, Summer 2027
+- Into sports analytics and investing, and this
+  project is both
+:::
+::: {.column width="42%"}
+**Why this topic:** fourth down is a clean test of
+whether people make the call a model says they
+should, and it repeats thousands of times a season.
+:::
+::::
+
+::: notes
+[Title slide, 10 sec] "Hey everyone, I'm Jack. My project asks one question:
+are NFL coaches still too conservative on fourth down?"
+
+[About me, 20 sec] "Quick background: I'm a junior in Statistical Data Science
+with a financial analysis concentration, I'm from Chicago, and I'll be at
+JPMorgan this summer. I picked fourth down because it's basically an expected
+value problem, the same thing I think about with investing. A coach gets a
+positive EV bet and has to decide whether to take it, thousands of times a
+season."
+:::
+
+# The question
+
+## You're the coach
+
+**Week 18, 2025. Colts at Texans.** Down 2, 2:42 left.
+**4th and 2 at the Houston 4.** Texans are 9.5 point favorites.
+
+:::: {.columns}
+::: {.column width="50%"}
+::: {.fragment}
+**Option A:** kick the 22 yard field goal, go up 1, and hand Houston the
+ball with 2:37 left
+
+**Option B:** go for it. Score and you're up 5; fail and Houston has the
+ball at its own 4
+:::
+:::
+::: {.column width="50%"}
+::: {.fragment}
+**My model:**
+
+- Go for it: **`{python} pct(hook.wp_go)`** win probability
+- Field goal: **`{python} pct(hook.wp_fg)`**
+:::
+::: {.fragment}
+**What happened:** Indy kicked. Houston drove 40 yards and hit the game
+winning field goal with 0:17 left.
+:::
+:::
+::::
+
+::: notes
+[75 sec, click once per reveal]
+
+"Week 18, 2025. Colts at Texans. Indy's down 2 with 2:42 left, 4th and 2 at
+the Houston 4. Houston is a 9.5 point favorite."
+
+[Click] "Option A, kick the short field goal and go up 1. Option B, go for
+it."
+
+Ask the room: "Hands up if you kick." Pause. "Hands up if you go." Most people
+will say kick.
+
+[Click] "My model says going for it gives Indy a 54% chance to win. The field
+goal gives 39%."
+
+[Click] "Indy kicked. Houston drove 40 yards and hit the game winner with 17
+seconds left. That gut feeling that the field goal is the safe call is what
+this whole project is about."
+:::
+
+## Are coaches still too conservative on fourth down? {.smaller}
+
+- @romer2006firms: NFL teams kicked far more often than a team trying to
+  maximize its chance to win would
+- @yam2019lost: conservative fourth down choices cost about **0.4 wins per
+  team per season** from 2004 to 2016
+- Since then analytics went mainstream, and public tools like `nfl4th`
+  [@baldwin2023nfl4th] give recommendations in real time
+
+**My question:** have coaches closed the gap, or only gotten aggressive in
+the obvious spots?
+
+1. When going for it is clearly right, how often do teams actually go?
+2. Where does the remaining gap live?
+
+::: notes
+[45 sec] "This isn't a new question. Romer showed back in 2006 that NFL teams
+kick way more than a team trying to win would. Yam and Lopez estimated it cost
+about 0.4 wins per team per season from 2004 to 2016. Since then analytics
+went mainstream, and tools like nfl4th give coaches recommendations live. So
+my question is: have coaches actually closed the gap, or have they just gotten
+aggressive in the obvious spots? I break that into two parts. When going for
+it is clearly right, how often do teams go? And where is the gap that's left?"
+:::
+
+## Coaches already changed what they do {.smaller}
+
+```{python}
+#| fig-alt: "Line chart of fourth down go attempts, punts, and field goals per regular season, 2014 to 2025. Go attempts rise from 448 to 874 while punts fall."
+#| fig-width: 15
+#| fig-height: 5.6
+c = choices[choices.season <= 2025].set_index("season")
+fig, ax = plt.subplots()
+ax.plot(c.index, c.go, "-o", color=GO, lw=3, label="Go for it")
+ax.plot(c.index, c.punt, "-o", color=KICK, lw=2, label="Punt")
+ax.plot(c.index, c.field_goal, "-o", color=GRAY, lw=2, label="Field goal")
+for s in [2014, 2025]:
+    ax.annotate(str(int(c.go[s])), (s, c.go[s]), xytext=(0, 10),
+                textcoords="offset points", ha="center", color=GO,
+                fontweight="bold")
+ax.set(xlabel="Season (regular season)", ylabel="Fourth down plays",
+       ylim=(0, 2800))
+ax.legend(frameon=False, ncol=3, loc="upper center")
+plt.show()
+```
+
+Go attempts nearly doubled, `{python} int(c.go[2014])` to
+`{python} int(c.go[2025])`. Public counts are 451 in 2014 and 766 in 2024
+[@auman2025fourth]; mine are `{python} int(c.go[2014])` and
+`{python} int(c.go[2024])`, which checks the data pull.
+
+::: notes
+[30 sec] "Everyone knows teams go for it more now. Go attempts went from 448
+in 2014 to 874 in 2025, almost double, and punts dropped. Published counts are
+451 for 2014 and 766 for 2024, and I get 448 and 761, so the data pull checks
+out. But going more doesn't mean going in the right spots, and that's what I
+actually measure."
+:::
+
+# Data and approach
+
+## Data {.smaller}
+
+- **Source:** nflverse play by play via `nflreadpy` [@nflreadpy], public
+- **Coverage:** 2014 to 2025 seasons, plus **2026 through week
+  `{python} int(counts.last_week_2026)`** as an out of sample check
+- **Size:** `{python} f"{int(counts.plays):,}"` plays and
+  `{python} f"{int(counts.fourth_downs):,}"` regular season fourth downs
+- **Unit:** one fourth down snap, labeled **go** (run or pass), **punt**,
+  or **field goal**. Fakes count as go
+- **Game state:** yards to go, field position, score, clock, timeouts,
+  Vegas spread
+- **Built:** offensive strength, each team's average EPA per play over its
+  previous 16 games, so no future info leaks in
+- **Dropped:** overtime, plays with no snap, and the last 40 seconds of the
+  first half (a first down there can't lead to points)
+
+::: notes
+[35 sec] "The data is nflverse play by play, loaded with the nflreadpy
+package. That's every play from 2014 to 2025, plus 2026 through week 12 as an
+out of sample check. 611,000 plays total, about 46,000 regular season fourth
+downs. Each one is labeled go, punt, or field goal. I also built an offensive
+strength measure from each team's EPA over its previous 16 games, so nothing
+from the future leaks in. I dropped overtime and the last 40 seconds of the
+first half, because a first down there can't turn into points."
+:::
+
+## Approach: three models, one decision {.smaller}
+
+:::: {.columns}
+::: {.column width="48%"}
+**1. Conversion model**
+P(convert) from distance, field position, offense, season
+
+**2. Win probability (WP) model**
+WP from score, clock, down, distance, field, timeouts, spread
+
+**3. Kicking models**
+FG make rate by distance and season;
+where punts land by field position
+:::
+::: {.column width="52%"}
+For every fourth down, compute WP after each choice:
+
+- **Go:** convert or fail, weighted by P(convert)
+- **Punt:** opponent ball where punts land
+- **FG:** make or miss, weighted by P(make)
+
+**Gain** = WP(go) minus WP(best kick)
+
+A **clear go** spot has a gain of at least **2 WP points**.
+I also check 1 and 4.
+:::
+::::
+
+::: notes
+[40 sec] "The approach is three models feeding one decision. A conversion
+model says how likely you are to convert. A win probability model says how
+likely you are to win from any game state. And kicking models give field goal
+make rates and where punts land. For every fourth down I compute win
+probability after each choice. The gain is win probability if you go minus the
+best kick. If going wins by at least 2 percentage points, I call it a clear go
+spot. I also check 1 and 4 points to make sure the threshold isn't driving the
+result."
+:::
+
+## Step 1: conversion, and the selection problem {.smaller}
+
+:::: {.columns}
+::: {.column width="52%"}
+```{python}
+#| fig-alt: "Conversion rate by yards to go for third and fourth downs, 2014 to 2025. The two curves nearly overlap at every distance."
+#| fig-width: 7.5
+#| fig-height: 5.6
+plt.rcParams["font.size"] = 24
+fig, ax = plt.subplots()
+for dn, col, lab in [(3, GRAY, "3rd down"), (4, GO, "4th down")]:
+    x = cdist[cdist.down == dn]
+    ax.plot(x.ytg, x.rate, "-o", color=col, lw=3, label=lab)
+ax.set_xticks(range(1, 11), [str(i) for i in range(1, 10)] + ["10+"])
+ax.set(xlabel="Yards to go", ylabel="Conversion rate", ylim=(0, 0.8))
+ax.yaxis.set_major_formatter(lambda v, _: pct(v))
+ax.legend(frameon=False)
+plt.show()
+plt.rcParams["font.size"] = 18
+```
+:::
+::: {.column width="48%"}
+- Teams *choose* when to go, so attempts aren't random
+- Check with 3rd downs, where teams almost always try: the rates nearly
+  match at every distance, so selection bias looks small
+- So the model pools 3rd and 4th downs
+- Leave one season out CV, Brier score:
+  logistic `{python} f"{ccv.brier['Logistic']:.3f}"`,
+  boosting `{python} f"{ccv.brier['Gradient boosting']:.3f}"`.
+  Basically a tie, so I kept the easier to read logistic
+:::
+::::
+
+::: notes
+[45 sec] "The biggest worry from my proposal meeting was selection bias. Teams
+choose when to go, so fourth down attempts aren't random. If they only go when
+they know they'll convert, my model would be too optimistic. So I used third
+downs as a control, since teams almost always try to convert there. The two
+curves basically sit on top of each other: 3rd and 1 converts 70%, 4th and 1
+converts 69%. So the bias looks small, and I pooled 3rd and 4th downs. In
+cross validation that leaves one season out at a time, logistic regression and
+gradient boosting tied, so I kept the logistic because it's easier to read."
+:::
+
+## Step 2: win probability model {.smaller}
+
+:::: {.columns}
+::: {.column width="48%"}
+```{python}
+#| fig-alt: "Calibration plot for the win probability model on the 2025 holdout season. Points sit close to the 45 degree line, a bit below it above 60 percent."
+#| fig-width: 7.5
+#| fig-height: 5.6
+plt.rcParams["font.size"] = 24
+fig, ax = plt.subplots()
+ax.plot([0, 1], [0, 1], "--", color=GRAY, lw=1)
+ax.plot(cal.pred, cal.obs, "o-", color=GO, lw=3)
+ax.set(xlabel="Predicted WP (2025 holdout)", ylabel="Actual win rate",
+       xlim=(0, 1), ylim=(0, 1))
+plt.show()
+plt.rcParams["font.size"] = 18
+```
+:::
+::: {.column width="52%"}
+- Gradient boosting with **monotone constraints**: more points, better
+  field position, or more timeouts can never lower WP
+- The Vegas spread counts less as the clock runs, like nflfastR
+- Trained on 2014 to 2024, tested on every 2025 play:
+
+```{python}
+t = wph.copy()
+t["model"] = ["Mine (2014-24 fit)", "nflverse vegas_wp"]
+t["brier"] = t.brier.map("{:.3f}".format)
+t["logloss"] = t.logloss.map("{:.3f}".format)
+t.columns = ["Model", "Brier", "Log loss"]
+Markdown(t.to_markdown(index=False, disable_numparse=True))
+```
+
+- Close to nflverse's published model [@baldwin2020models], which can't
+  score made up game states from Python
+- A bit overconfident for the team that is ahead
+:::
+::::
+
+::: notes
+[45 sec] "I needed my own win probability model because I have to score states
+that never happened, like what if they had converted. It's gradient boosting
+with monotone constraints, so more points or better field position can never
+lower your chances. My first version didn't have those and said a tied home
+team at its own 25 only had 44%, so the constraints mattered. The spread
+counts less as the clock runs, same idea as nflfastR. Trained through 2024 and
+tested on all of 2025, the Brier score is 0.162, close to nflverse's 0.158.
+It's a little overconfident for the team that's ahead."
+:::
+
+## The decision engine in code {.smaller}
+
+```{.python}
+def go_value(p_conv, wp_success, wp_fail):
+    """WP if you go for it."""
+    return p_conv * wp_success + (1 - p_conv) * wp_fail
+
+def fg_value(p_make, wp_make, wp_miss):
+    """WP if you kick."""
+    return p_make * wp_make + (1 - p_make) * wp_miss
+
+gain = go_value(...) - max(punt_value, fg_value(...))
+clear_go = gain >= 0.02
+```
+
+- **Success:** first down at the line to gain, or a touchdown if goal to go
+- **Failure:** opponent ball at the same spot
+- **After a score:** opponent starts at its 25, at its 30 in 2024, and at its
+  35 from 2025 on, matching the touchback rules [@nfl2025kickoff]
+
+::: notes
+[25 sec, skip with one line if running long] "Here's the core logic. Going for
+it is just a weighted average: chance you convert times win probability if you
+do, plus chance you fail times win probability if you don't. Same idea for the
+field goal. One thing to note: I assume a conversion gains exactly the yards
+needed, which is conservative, so if anything I'm underselling going for it."
+:::
+
+## Sanity check: a neutral game state {.smaller}
+
+```{python}
+#| fig-alt: "Grid of recommendations by yards to go and yards from the opponent end zone, for a tied game with 10 minutes left in the second quarter under 2025 rules. Go fills the opponent side of the field and short yardage up to midfield. Punt fills most of the own half."
+#| fig-width: 15
+#| fig-height: 5.6
+pv = grid.pivot(index="ydstogo", columns="yardline_100", values="gain")
+rv = grid.pivot(index="ydstogo", columns="yardline_100", values="rec")
+fig, ax = plt.subplots()
+im = ax.imshow(pv.values * 100, cmap="RdBu", vmin=-6, vmax=6,
+               aspect="auto")
+for i in range(rv.shape[0]):
+    for j in range(rv.shape[1]):
+        if rv.iloc[i, j] == "FG":
+            ax.text(j, i, "FG", ha="center", va="center", fontsize=14)
+ax.set_xticks(range(1, len(pv.columns), 2), pv.columns[1::2])
+ax.set_yticks(range(len(pv.index)), pv.index)
+ax.set(xlabel="Yards from opponent end zone", ylabel="Yards to go")
+fig.colorbar(im, ax=ax, label="Go minus best kick (WP pts)")
+plt.show()
+```
+
+Tied, 10:00 left in the 2nd quarter, average teams, 2025 rules. Blue means
+go, red means kick (punt unless marked FG). It matches the usual shape: go on
+4th and short almost anywhere, punt on long yardage in your own half, kick
+field goals on long yardage in range.
+
+::: notes
+[30 sec] "Before trusting it I checked a neutral spot: tied game, second
+quarter, average teams. Blue means go, red means kick. It looks like the
+public charts: go on 4th and short almost anywhere, punt on long yardage in
+your own half, kick field goals on long yardage in range. Deep in your own end
+it's a little too aggressive, but very few real plays land there."
+:::
+
+# Results
+
+## When going is clearly right, teams go about half the time {.smaller}
+
+```{python}
+#| fig-alt: "Go rate in clear go spots by season with a 95 percent confidence band. It rises from about 27 percent in 2014 to about 53 percent in 2025, then 46 percent in 2026 to date. Gray lines for the 1 and 4 point thresholds show the same trend."
+#| fig-width: 15
+#| fig-height: 5.6
+fig, ax = plt.subplots()
+ax.fill_between(g2.index, g2.lo, g2.hi, color=GO, alpha=0.18, lw=0)
+ax.plot(g2.index, g2.go_rate, "-o", color=GO, lw=3,
+        label="Gain at least 2 pts")
+for th, ls in [(0.01, ":"), (0.04, "--")]:
+    x = gap[gap.th == th]
+    ax.plot(x.season, x.go_rate, ls, color=GRAY, lw=2,
+            label=f"Gain at least {int(th * 100)} pts")
+ax.annotate("", xy=(2020, 0.71), xytext=(2025, 0.71),
+            arrowprops=dict(arrowstyle="<->", color=KICK, lw=2))
+ax.text(2022.5, 0.735, "mostly flat since 2020", color=KICK, ha="center",
+        fontweight="bold", fontsize=15)
+ax.axvline(2025.5, color=GRAY, lw=1)
+ax.text(2025.6, 0.72, "2026\nto date", color=GRAY, fontsize=15)
+ax.set(xlabel="Season", ylabel="Go rate in clear go spots", ylim=(0, 0.85))
+ax.yaxis.set_major_formatter(lambda v, _: pct(v))
+ax.legend(frameon=False, loc="lower center")
+plt.show()
+```
+
+`{python} pct(g2.go_rate[2014])` in 2014, `{python} pct(g2.go_rate[2025])`
+in 2025 (band: 95% CI, resampling games). 2026 so far:
+`{python} pct(g2.go_rate[2026])`
+(`{python} pct(g2.lo[2026])` to `{python} pct(g2.hi[2026])`), no new gains.
+
+::: notes
+[75 sec, slow down, this is the slide. You should be at about 7:00 here.]
+
+"This is the main result. In spots where going for it clearly wins, teams went
+27% of the time in 2014. By 2025 that's 53%. So it roughly doubled. But look
+at the right side: it's been mostly flat since 2020, and 2026 so far is at
+46%. The shaded band is a 95% confidence interval from resampling whole games.
+The dashed and dotted lines are the 1 and 4 point thresholds, and they tell
+the same story, so it's not my cutoff. Even at 4 points, where the call is
+obvious, teams still kick more than a third of the time."
+:::
+
+## How much is still left on the table? {.smaller}
+
+:::: {.columns}
+::: {.column width="50%"}
+```{python}
+#| fig-alt: "Bar chart of expected wins lost per team in clear go spots by season, about 0.48 in 2014 and between 0.29 and 0.42 since 2019, with a dashed reference line at 0.4 for Yam and Lopez."
+#| fig-width: 7.5
+#| fig-height: 5.6
+plt.rcParams["font.size"] = 24
+x = g2.loc[:2025]
+fig, ax = plt.subplots()
+ax.bar(x.index, x.wp_left_per_team, color=GO)
+ax.axhline(0.4, ls="--", color=KICK, lw=2, label="Yam & Lopez, 2004-16")
+ax.legend(frameon=False, loc="upper right")
+ax.set(xlabel="Season", ylabel="Expected wins lost per team",
+       ylim=(0, 0.7))
+plt.show()
+plt.rcParams["font.size"] = 18
+```
+:::
+::: {.column width="50%"}
+- Adding up the WP given up in clear go spots gives expected wins lost:
+  **`{python} f"{g2.wp_left_per_team[2014]:.2f}"`** per team in 2014, and
+  **`{python} f"{g2.loc[2019:2025].wp_left_per_team.min():.2f}"` to
+  `{python} f"{g2.loc[2019:2025].wp_left_per_team.max():.2f}"`**
+  since 2019
+- Same ballpark as @yam2019lost with a different method
+- Mistakes go one way: in clear **kick** spots, teams go just
+  `{python} pct(g2.loc[:2025].go_rate_clear_kick.min())` to
+  `{python} pct(g2.loc[:2025].go_rate_clear_kick.max())` of the time
+:::
+::::
+
+::: notes
+[50 sec] "If you add up the win probability teams give up in those clear go
+spots, you get expected wins lost. That was about 0.47 wins per team in 2014,
+and it's been between 0.29 and 0.43 since 2019. That's the same ballpark as
+Yam and Lopez's 0.4, using a different method. And mistakes only go one way:
+when kicking is clearly right, teams go for it just 1 to 3 percent of the
+time. So coaches are almost never too aggressive. They're too conservative."
+:::
+
+## Where the gap lives {.smaller}
+
+```{python}
+#| fig-alt: "Two bar charts for 2023 to 2025 clear go spots. Left: go rate by yards to go, 79 percent at 4th and 1 down to 12 percent at 7 or more. Right: go rate by field position, lowest in the own half at 33 percent. Labels show each group's share of the win probability lost."
+#| fig-width: 15
+#| fig-height: 5.6
+fig, axes = plt.subplots(1, 2, sharey=True)
+for ax, v, title in [(axes[0], "dist", "Yards to go"),
+                     (axes[1], "zone", "Field position")]:
+    x = where[where["var"] == v]
+    lab = x.level.str.replace("Opp ", "Opp\n").str.replace(" half",
+                                                           "\nhalf")
+    bars = ax.bar(lab, x.go_rate, color=GO)
+    for rect, sh in zip(bars, x.share):
+        ax.text(rect.get_x() + rect.get_width() / 2,
+                rect.get_height() + 0.03, pct(sh), ha="center",
+                color=KICK, fontweight="bold")
+    ax.set(title=title, ylim=(0, 1))
+    ax.yaxis.set_major_formatter(lambda v, _: pct(v))
+axes[0].set_ylabel("Go rate, clear go spots")
+plt.tight_layout()
+plt.show()
+```
+
+2023 to 2025. Bars are go rates; orange labels are each group's share of
+the WP lost. Teams nail 4th and 1. The leak is **4th and 2 to 6**
+(`{python} pct(wsh[('dist', '2-3')] + wsh[('dist', '4-6')])` of lost WP)
+and the two ends of the field: **inside the opponent 20**
+(`{python} pct(wsh[('zone', 'Opp 1-20')])`) and **your own half**
+(`{python} pct(wsh[('zone', 'Own half')])`).
+
+::: notes
+[55 sec] "So where's the gap? Bars are the go rate, orange labels are each
+group's share of the lost value, using 2023 to 2025. 4th and 1 is basically
+solved, teams go 78% of the time. The leak is 4th and 2 to 6, which is 72% of
+the lost value. By field position, it's both ends of the field: inside the
+opponent's 20, where coaches take the field goal, and in their own half, where
+they punt."
+:::
+
+## What predicts going for it, at the same edge {.smaller}
+
+:::: {.columns}
+::: {.column width="50%"}
+```{python}
+#| fig-alt: "Odds ratios from a logistic regression of going for it in clear go spots: each later season 1.16, each extra point of gain 1.05, final five minutes 9.7, down 9 or more 1.6, tied 0.6, up 1 to 8 0.30, own half 0.21."
+#| fig-width: 7.5
+#| fig-height: 5.6
+plt.rcParams["font.size"] = 24
+keep = {"season_c": "Each later season",
+        "gain_pp": "Each +1 pt of gain",
+        "C(time)[T.Final 5 min]": "Final 5 min",
+        "C(score)[T.Down 9+]": "Down 9+",
+        "C(score)[T.Tied]": "Tied",
+        "C(score)[T.Up 1-8]": "Up 1-8",
+        "C(zone)[T.Own half]": "Own half"}
+o = odds.loc[list(keep)].iloc[::-1]
+yy = np.arange(len(o))
+fig, ax = plt.subplots()
+ax.errorbar(o.odds_ratio, yy,
+            xerr=[o.odds_ratio - o.lo, o.hi - o.odds_ratio],
+            fmt="o", color=GO, lw=2)
+ax.axvline(1, color=GRAY, ls="--")
+ax.set_xscale("log")
+ax.set_xticks([0.2, 0.5, 1, 2, 5, 10], ["0.2", "0.5", "1", "2", "5", "10"])
+ax.minorticks_off()
+ax.set_yticks(yy, [keep[t] for t in o.index])
+ax.set_xlabel("Odds ratio (log scale)")
+plt.tight_layout()
+plt.show()
+plt.rcParams["font.size"] = 18
+```
+:::
+::: {.column width="50%"}
+Logistic regression on clear go spots, 2014 to 2025, SEs clustered by game.
+Baseline: 4th and 1, opponent 1 to 20, down 1 to 8, first half.
+
+- **+`{python} pct(odds.odds_ratio['season_c'] - 1)` odds per year**
+  (95% CI `{python} f"{odds.lo['season_c']:.2f}"` to
+  `{python} f"{odds.hi['season_c']:.2f}"`)
+- Coaches go when **desperate**: final 5 min, about
+  `{python} f"{odds.odds_ratio['C(time)[T.Final 5 min]']:.0f}"`x
+- They play it safe **with a lead**: up 1 to 8, about
+  `{python} f"{odds.odds_ratio['C(score)[T.Up 1-8]']:.1f}"`x
+- A bigger edge only nudges the odds
+:::
+::::
+
+::: notes
+[55 sec] "This is a logistic regression on just the clear go spots, so the
+edge is already there and I'm asking what makes a coach actually take it. Odds
+go up 17% per year. Teams down late go for it, about 8 times the odds in the
+final 5 minutes. But teams up 1 to 8 points are about 0.3 times as likely. And
+a bigger edge only nudges the decision, about 11% more odds per extra point.
+That looks like career risk: going for it while losing is easy to defend, and
+kicking with a lead feels safe even when it isn't."
+:::
+
+## Teams differ a lot (2025) {.smaller}
+
+```{python}
+#| fig-alt: "Bar chart of 2025 go rate in clear go spots by team, from about 19 percent for the Chargers to about 68 percent for the Jaguars, with a dashed league average line near 50 percent."
+#| fig-width: 15
+#| fig-height: 5.6
+t = teams.sort_values("go_rate")
+fig, ax = plt.subplots()
+ax.bar(t.posteam, t.go_rate,
+       color=[KICK if v < 0.4 else GO for v in t.go_rate])
+ax.axhline(g2.go_rate[2025], color=GRAY, ls="--")
+ax.set(ylabel="Go rate, clear go spots", ylim=(0, 0.8))
+ax.yaxis.set_major_formatter(lambda v, _: pct(v))
+plt.xticks(rotation=90, fontsize=14)
+plt.show()
+```
+
+From `{python} t.posteam.iloc[0]` at `{python} pct(t.go_rate.iloc[0])` to
+`{python} t.posteam.iloc[-1]` at `{python} pct(t.go_rate.iloc[-1])`. Each team
+has only `{python} int(t.n.min())` to `{python} int(t.n.max())` clear go
+spots, so single team numbers are noisy.
+
+::: notes
+[25 sec] "Teams vary a lot. In 2025 the Chargers went 26% of the time in clear
+go spots, the Browns 75%. But each team only has 12 to 38 of these spots, so I
+wouldn't read too much into one team."
+:::
+
+## The costliest calls of 2025 {.smaller}
+
+```{python}
+def spot(y):
+    y = int(y)
+    return "midfield" if y == 50 else (f"opp {y}" if y < 50 else
+                                       f"own {100 - y}")
+
+
+def score(d):
+    d = int(d)
+    return "tied" if d == 0 else (f"up {d}" if d > 0 else f"down {-d}")
+
+
+top = costly.head(6).copy()
+top["Game"] = top.apply(lambda r: f"Wk {r.week}: {r.posteam} vs "
+                        f"{r.defteam}", axis=1)
+top["Situation"] = top.apply(
+    lambda r: f"Q{int(r.qtr)} {r.clock}, {score(r.score_differential)}, "
+              f"4th & {int(r.ydstogo)} at {spot(r.yardline_100)}", axis=1)
+top["Call"] = top.choice.map({"punt": "Punt", "field_goal": "Field goal"})
+top["WP if go"] = top.wp_go.map(pct)
+top["WP of call"] = top.apply(
+    lambda r: pct(r.wp_punt if r.choice == "punt" else r.wp_fg), axis=1)
+top["WP lost"] = (top.lost * 100).map("{:.0f} pts".format)
+cols = ["Game", "Situation", "Call", "WP if go", "WP of call", "WP lost"]
+Markdown(top[cols].to_markdown(index=False, disable_numparse=True))
+```
+
+Regular season 2025, ranked by win probability given up. Same pattern every
+time: 4th and short near the goal line, and the coach takes the points.
+
+::: notes
+[50 sec] "Here are the six costliest calls of 2025. Indy from the opening is
+number one. Notice they're all the same play: 4th and short near the goal
+line, and the coach takes the field goal. Three points feels safe, but a
+touchdown is worth more than twice as much, and even a failed try pins the
+other team at its own goal line. These are model estimates, not verdicts.
+Coaches know things I don't, like injuries."
+:::
+
+# Wrapping up
+
+## Limitations
+
+- **Descriptive, not causal.** Coaches know things the data doesn't:
+  injuries, matchups, weather, how the kicker looked in warmups
+- **Model error compounds.** WP, conversion, and kicking models each carry
+  error, and the WP model is a bit overconfident for leading teams
+- **Simplified outcomes.** A conversion gains exactly the yards needed, punts
+  use average landing spots, and there are no return touchdowns
+- **Rule changes.** The 2024 and 2025 kickoff rules shift the math, and the
+  WP model has seen few seasons under them
+- **The threshold is a choice.** The trend holds at 1, 2, and 4 points, but
+  the exact go rates move
+
+::: notes
+[35 sec] "A few limitations. This is descriptive, not causal: coaches know
+things my data doesn't, like injuries or how the kicker looked in warmups.
+Errors in the three models stack on each other. I simplified outcomes, like
+assuming conversions gain exactly the yards needed. The 2024 and 2025 kickoff
+rule changes shift the math, and the model hasn't seen many seasons under
+them. And the 2 point threshold is a choice, though the trend holds at 1 and
+4."
+:::
+
+## Three numbers to remember
+
+:::: {.columns}
+::: {.column width="33%"}
+### `{python} pct(g2.go_rate[2014])` to `{python} pct(g2.go_rate[2025])`
+
+Go rate when going clearly wins, 2014 to 2025
+:::
+::: {.column width="33%"}
+### `{python} pct(wsh[('dist', '2-3')] + wsh[('dist', '4-6')])`
+
+Share of the lost win probability that comes on 4th and 2 to 6
+:::
+::: {.column width="33%"}
+### 0.3 to 0.4
+
+Expected wins still left on the table per team, per season
+:::
+::::
+
+::: notes
+[25 sec, pause and let them read it]
+
+"If you remember three numbers: the go rate in clear spots went from 27% to
+53%. 72% of what's left is on 4th and 2 to 6. And it's still worth about 0.3
+to 0.4 wins per team per season."
+:::
+
+## Conclusion
+
+1. **Coaches got braver, but not all the way.** Where going clearly wins, the
+   go rate roughly doubled, from about 27% to about 53%, then leveled off
+2. **The gap isn't in the obvious spots.** 4th and 1 is mostly solved. 4th and
+   2 to 6, inside the 20, and in your own half hold most of what's left
+3. **It's about risk, not math.** Leading teams stay conservative and
+   desperate teams go. A bigger edge only nudges the call
+4. It's still worth roughly **0.3 to 0.4 wins per team per season**
+
+::: notes
+[40 sec] "So, are coaches still too conservative? Yes, but less than before.
+They got braver, and the go rate roughly doubled before leveling off. The gap
+isn't in the obvious spots anymore. 4th and 1 is basically solved, and what's
+left is medium distance, red zone field goals, and their own half. And it
+looks like a risk problem, not a math problem: teams that are losing go for
+it, teams that are winning play it safe, and the size of the edge barely
+changes the call. If I were advising a team, I wouldn't say build a better
+model. I'd say trust the one you have on 4th and 3 at your own 45."
+:::
+
+## Citations {.smaller}
+
+::: {#refs}
+:::
+
+::: notes
+[Click through in a few seconds, then go to Resources.]
+:::
+
+## Further readings
+
+- @romer2006firms: the paper that started the debate
+- @yam2019lost: a causal estimate of what conservative play cost
+- `nfl4th` package and fourth down bot:
+  <https://github.com/nflverse/nfl4th>
+- How the nflfastR EP and WP models are built [@baldwin2020models]
+- Yurko, Ventura & Horowitz (2019), nflWAR, the original open EP and WP
+  framework: <https://doi.org/10.1515/jqas-2018-0010>
+
+## Resources
+
+- **Data:** nflverse play by play, loaded with `nflreadpy`:
+  <https://github.com/nflverse/nflreadpy>
+- **Code:** `build_data.py` downloads the data, fits every model, and writes
+  the small CSVs in `data/` that this deck reads.
+  Run `python build_data.py`, then `quarto render presentation.qmd`
+- **Tools:** Python, pandas, scikit-learn, statsmodels, matplotlib, Quarto
+  RevealJS
+- **AI use disclosure:** Claude (Anthropic) wrote most of the analysis code
+  and drafted these slides from my proposal. I chose the question and the
+  design, and I am responsible for every number and claim here.
+
+::: notes
+[20 sec] "Citations and further readings are here. All the code and data are
+in my repo: one script downloads the data, fits every model, and builds this
+deck, and the AI use disclosure is on the last slide. Thanks, happy to take
+questions."
+:::
+
